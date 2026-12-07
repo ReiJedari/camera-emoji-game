@@ -3,14 +3,23 @@ expression_engine.py
 Camera capture, face detection and facial-expression analysis for
 Raspberry Pi 5 + Camera Module 3.
 
-How it works
-  * Picamera2 grabs frames from the Camera Module 3 (continuous autofocus).
-    On a normal PC it falls back to a USB webcam through OpenCV.
-  * MediaPipe Face Landmarker finds faces and returns 52 "blendshape" scores
-    (how much the smile, brow raise, jaw drop, etc. are active).
-  * A small rule-based classifier turns those scores into six expressions:
-    happy, surprised, sad, angry, disgust, neutral.
-  * Results are smoothed over time so labels do not flicker.
+Why this version is fast (60 FPS video)
+  The old engine did everything in ONE loop: grab frame -> run MediaPipe
+  (30-50 ms on a Pi) -> draw -> JPEG encode. The video could never be faster
+  than the slowest step, so it sat at roughly 15-25 FPS.
+
+  Now there are two independent threads:
+
+    VIDEO thread   grab frame -> mirror -> draw the latest boxes -> JPEG -> stream
+                   Runs at the camera rate (60 FPS). Never waits for the AI.
+
+    DETECT thread  always takes the NEWEST frame, runs MediaPipe, publishes
+                   faces/expressions. Runs as fast as the Pi allows (~20-30/s).
+                   Skipped frames are simply dropped, never queued.
+
+  The picture is smooth because it never waits for detection; the face boxes
+  and scores update at the detection rate. The camera is also asked for a fixed
+  60 FPS using the Camera Module 3's 1536x864 sensor mode (120 FPS capable).
 
 Both web_app.py and gui_app.py use this one engine.
 """
@@ -18,11 +27,13 @@ Both web_app.py and gui_app.py use this one engine.
 import os
 import threading
 import time
+import traceback
 import urllib.request
 from datetime import datetime
 
 import cv2
 import mediapipe as mp
+import numpy as np
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 
@@ -110,33 +121,80 @@ def score_expressions(bs):
     return scores
 
 
+def derive_features(bs):
+    """Compact face-movement features (0..1) used by the emoji game."""
+    g = lambda n: bs.get(n, 0.0)
+    sl, sr = g("mouthSmileLeft"), g("mouthSmileRight")
+    bl, br = g("eyeBlinkLeft"), g("eyeBlinkRight")
+    return {
+        "smile": (sl + sr) / 2,
+        "smile_asym": abs(sl - sr),
+        "cheek": _avg(bs, "cheekSquintLeft", "cheekSquintRight"),
+        "frown": _avg(bs, "mouthFrownLeft", "mouthFrownRight"),
+        "brow_down": _avg(bs, "browDownLeft", "browDownRight"),
+        "brow_inner": g("browInnerUp"),
+        "brow_up": max(g("browInnerUp"), _avg(bs, "browOuterUpLeft", "browOuterUpRight")),
+        "jaw": g("jawOpen"),
+        "eye_wide": _avg(bs, "eyeWideLeft", "eyeWideRight"),
+        "squint": _avg(bs, "eyeSquintLeft", "eyeSquintRight"),
+        "sneer": _avg(bs, "noseSneerLeft", "noseSneerRight"),
+        "up_lip": _avg(bs, "mouthUpperUpLeft", "mouthUpperUpRight"),
+        "press": _avg(bs, "mouthPressLeft", "mouthPressRight"),
+        "pucker": g("mouthPucker"),
+        "tongue": g("tongueOut"),
+        "blink": (bl + br) / 2,
+        "wink": abs(bl - br),
+    }
+
+
 # --------------------------------------------------------------------------
 # Engine
 # --------------------------------------------------------------------------
 class ExpressionEngine:
-    def __init__(self, size=(960, 540), mirror=True, max_faces=4,
-                 snapshot_dir=None, smoothing=0.35):
+    def __init__(self, size=(960, 540), mirror=True, max_faces=2,
+                 snapshot_dir=None, smoothing=0.35, fps=60,
+                 detect_width=512, jpeg_quality=75):
         self.size = size
         self.mirror = mirror
         self.max_faces = max_faces
         self.smoothing = smoothing
+        self.fps = fps
+        self.detect_width = detect_width
+        self.jpeg_quality = jpeg_quality
+        self.tag_players = False          # game sets this: draws P1 / P2 on faces
         self.snapshot_dir = snapshot_dir or os.path.join(BASE_DIR, "snapshots")
 
-        self._cond = threading.Condition()
+        self._cond = threading.Condition()       # guards _jpeg / _frame / _seq
         self._seq = 0
         self._jpeg = None
         self._frame = None
+
+        self._raw_cond = threading.Condition()   # newest clean frame for detection
+        self._raw = None
+        self._raw_seq = 0
+
+        self._lock = threading.Lock()            # guards _state
         self._state = self._empty_state()
+        self._faces = []
+        self._primary = None
         self._smooth = {}
         self._session = {e: 0.0 for e in EXPRESSIONS}
+        self._listeners = []
+        self._vfps = 0.0
+        self._dfps = 0.0
+        self._error = None
 
         self.running = False
-        self._thread = None
+        self._threads = []
         self._landmarker = None
         self._read = None
         self._close_cam = None
 
     # ---- lifecycle -------------------------------------------------------
+    def add_listener(self, fn):
+        """fn(faces, clean_frame) is called from the detection thread."""
+        self._listeners.append(fn)
+
     def start(self):
         if self.running:
             return
@@ -151,13 +209,19 @@ class ExpressionEngine:
         )
         self._landmarker = vision.FaceLandmarker.create_from_options(options)
         self.running = True
-        self._thread = threading.Thread(target=self._loop, daemon=True)
-        self._thread.start()
+        self._threads = [
+            threading.Thread(target=self._video_loop, daemon=True),
+            threading.Thread(target=self._detect_loop, daemon=True),
+        ]
+        for t in self._threads:
+            t.start()
 
     def stop(self):
         self.running = False
-        if self._thread:
-            self._thread.join(timeout=3)
+        with self._raw_cond:
+            self._raw_cond.notify_all()
+        for t in self._threads:
+            t.join(timeout=3)
         if self._close_cam:
             try:
                 self._close_cam()
@@ -171,20 +235,43 @@ class ExpressionEngine:
         try:
             from picamera2 import Picamera2
             from libcamera import controls
+            have_pi = True
+        except ImportError:
+            have_pi = False
 
+        if have_pi:
             cam = Picamera2()
-            cfg = cam.create_video_configuration(
-                main={"size": self.size, "format": "RGB888"}
+            frame_us = int(1_000_000 / self.fps)
+            kwargs = dict(
+                main={"size": self.size, "format": "RGB888"},
+                # Pin the frame time so the camera really delivers `fps` frames/s.
+                controls={"FrameDurationLimits": (frame_us, frame_us)},
+                buffer_count=6,
             )
-            cam.configure(cfg)
+            configured = False
+            if self.fps > 30:
+                try:
+                    # Camera Module 3 binned mode: 1536x864 @ up to 120 FPS.
+                    cam.configure(cam.create_video_configuration(
+                        sensor={"output_size": (1536, 864), "bit_depth": 10}, **kwargs))
+                    configured = True
+                except Exception as exc:
+                    print("Fast sensor mode unavailable (%s); using default mode." % exc)
+            if not configured:
+                cam.configure(cam.create_video_configuration(**kwargs))
             cam.start()
             try:
                 # Camera Module 3 has autofocus: keep the face sharp.
                 cam.set_controls({"AfMode": controls.AfModeEnum.Continuous})
             except Exception:
                 pass
+            try:
+                mode = cam.camera_configuration()["sensor"]["output_size"]
+                print("Camera: Raspberry Pi Camera, sensor mode %s, target %d fps" % (mode, self.fps))
+            except Exception:
+                print("Camera: Raspberry Pi Camera (Picamera2)")
 
-            # Note: Picamera2's "RGB888" is stored as B,G,R, which is what OpenCV wants.
+            # Picamera2's "RGB888" is stored as B,G,R, which is what OpenCV wants.
             self._read = cam.capture_array
 
             def close():
@@ -192,56 +279,98 @@ class ExpressionEngine:
                 cam.close()
 
             self._close_cam = close
-            print("Camera: Raspberry Pi Camera (Picamera2)")
             return
-        except ImportError:
-            print("Picamera2 not found, falling back to a USB webcam.")
 
+        print("Picamera2 not found, falling back to a USB webcam.")
         cap = cv2.VideoCapture(0)
         if not cap.isOpened():
             raise RuntimeError(
                 "No camera found. Check the ribbon cable and run: rpicam-hello"
             )
+        # MJPG is what lets most USB webcams go above 30 FPS.
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.size[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.size[1])
+        cap.set(cv2.CAP_PROP_FPS, self.fps)
 
         def read():
             ok, frame = cap.read()
             if not ok:
                 raise RuntimeError("Camera read failed")
-            return cv2.resize(frame, self.size)
+            if (frame.shape[1], frame.shape[0]) != tuple(self.size):
+                frame = cv2.resize(frame, self.size)
+            return frame
 
         self._read = read
         self._close_cam = cap.release
         print("Camera: USB webcam (OpenCV)")
 
-    # ---- main loop -------------------------------------------------------
-    def _loop(self):
-        t_start = time.monotonic()
-        last_ts = -1
-        last_t = t_start
+    # ---- VIDEO thread: runs at camera speed ------------------------------
+    def _video_loop(self):
+        last = time.monotonic()
         fps = 0.0
-
         while self.running:
             try:
                 frame = self._read()
             except Exception as exc:  # camera unplugged etc.
-                self._publish(None, None, dict(self._empty_state(), error=str(exc)))
+                self._error = str(exc)
                 time.sleep(0.5)
                 continue
+            self._error = None
 
-            if self.mirror:
-                frame = cv2.flip(frame, 1)
-            frame = frame[:, :, :3].copy()
+            if frame.shape[2] != 3:
+                frame = np.ascontiguousarray(frame[:, :, :3])
+            frame = cv2.flip(frame, 1) if self.mirror else np.ascontiguousarray(frame)
 
-            # Detect on a smaller copy: faster on the Pi, landmarks are normalised.
+            # Hand the clean frame to the detector (it only ever wants the newest).
+            with self._raw_cond:
+                self._raw = frame
+                self._raw_seq += 1
+                self._raw_cond.notify_all()
+
+            out = frame.copy()
+            self._annotate(out, self._faces, self._primary)
+            ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+
+            now = time.monotonic()
+            dt = now - last
+            last = now
+            if dt > 0:
+                fps = 0.9 * fps + 0.1 * (1.0 / dt) if fps else 1.0 / dt
+            self._vfps = fps
+
+            with self._cond:
+                self._frame = out
+                if ok:
+                    self._jpeg = buf.tobytes()
+                self._seq += 1
+                self._cond.notify_all()
+
+    # ---- DETECT thread: runs as fast as the AI allows --------------------
+    def _detect_loop(self):
+        t0 = time.monotonic()
+        last_ts = -1
+        last_t = t0
+        seen = -1
+        fps = 0.0
+
+        while self.running:
+            with self._raw_cond:
+                self._raw_cond.wait_for(
+                    lambda: self._raw_seq != seen or not self.running, timeout=1.0)
+                if self._raw_seq == seen or self._raw is None:
+                    continue
+                seen = self._raw_seq
+                frame = self._raw
+
             h, w = frame.shape[:2]
-            small = cv2.resize(frame, (640, int(h * 640 / w)))
+            dw = self.detect_width
+            small = cv2.resize(frame, (dw, int(h * dw / w)), interpolation=cv2.INTER_AREA)
             rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
             mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
             now = time.monotonic()
-            ts = max(int((now - t_start) * 1000), last_ts + 1)
+            ts = max(int((now - t0) * 1000), last_ts + 1)
             last_ts = ts
             result = self._landmarker.detect_for_video(mp_img, ts)
 
@@ -249,24 +378,29 @@ class ExpressionEngine:
             last_t = now
             if dt > 0:
                 fps = 0.9 * fps + 0.1 * (1.0 / dt) if fps else 1.0 / dt
+            self._dfps = fps
 
             faces = self._analyse(result, w, h)
             primary = self._primary_index(faces)
             if primary is not None:
                 self._session[faces[primary]["expression"]] += dt
 
-            self._annotate(frame, faces, primary)
+            self._faces, self._primary = faces, primary
             state = {
-                "error": None,
-                "fps": round(fps, 1),
                 "face_count": len(faces),
                 "primary": primary,
                 "faces": faces,
                 "session": self._session_percent(),
                 "time": time.time(),
             }
-            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-            self._publish(frame, buf.tobytes() if ok else None, state)
+            with self._lock:
+                self._state = state
+
+            for fn in list(self._listeners):
+                try:
+                    fn(faces, frame)
+                except Exception:
+                    traceback.print_exc()
 
     # ---- analysis --------------------------------------------------------
     def _analyse(self, result, W, H):
@@ -279,6 +413,7 @@ class ExpressionEngine:
                 "box": (min(xs), min(ys), max(xs), max(ys)),
                 "nose_x": lms[1].x,
                 "scores": score_expressions(bs),
+                "features": derive_features(bs),
                 "blink": _avg(bs, "eyeBlinkLeft", "eyeBlinkRight"),
                 "jaw": bs.get("jawOpen", 0.0),
             })
@@ -316,6 +451,7 @@ class ExpressionEngine:
                 "expression": dominant,
                 "confidence": pct[dominant],
                 "scores": pct,
+                "features": {k: round(v, 3) for k, v in f["features"].items()},
                 "eyes": "Closed" if f["blink"] > 0.5 else "Open",
                 "mouth": "Open" if f["jaw"] > 0.25 else "Closed",
                 "gaze": gaze,
@@ -337,8 +473,7 @@ class ExpressionEngine:
         return {e: round(v / total, 3) for e, v in self._session.items()}
 
     # ---- drawing ---------------------------------------------------------
-    @staticmethod
-    def _annotate(frame, faces, primary):
+    def _annotate(self, frame, faces, primary):
         for i, f in enumerate(faces):
             x, y, w, h = f["box"]
             color = COLORS_BGR[f["expression"]]
@@ -346,6 +481,8 @@ class ExpressionEngine:
             cv2.rectangle(frame, (x, y), (x + w, y + h), color, thick)
 
             label = "%s %d%%" % (f["expression"].capitalize(), round(f["confidence"] * 100))
+            if self.tag_players:
+                label = "P%d" % (i + 1)
             font = cv2.FONT_HERSHEY_SIMPLEX
             (tw, th), base = cv2.getTextSize(label, font, 0.7, 2)
             ly = y - 8 if y - th - base - 8 > 0 else y + h + th + 8
@@ -356,22 +493,17 @@ class ExpressionEngine:
     @staticmethod
     def _empty_state():
         return {
-            "error": None, "fps": 0.0, "face_count": 0, "primary": None,
-            "faces": [], "session": {e: 0.0 for e in EXPRESSIONS}, "time": time.time(),
+            "face_count": 0, "primary": None, "faces": [],
+            "session": {e: 0.0 for e in EXPRESSIONS}, "time": time.time(),
         }
 
-    def _publish(self, frame, jpeg, state):
-        with self._cond:
-            if frame is not None:
-                self._frame = frame
-                self._jpeg = jpeg
-            self._state = state
-            self._seq += 1
-            self._cond.notify_all()
-
     def get_state(self):
-        with self._cond:
-            return self._state
+        with self._lock:
+            s = dict(self._state)
+        s["error"] = self._error
+        s["fps"] = round(self._vfps, 1)            # video frames per second
+        s["detect_fps"] = round(self._dfps, 1)     # AI updates per second
+        return s
 
     def get_frame(self):
         """Latest annotated BGR frame (numpy array) or None."""

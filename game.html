@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emoji Face-Off</title>
+<style>
+  :root {
+    --bg: #EEF1F5; --panel: #FFFFFF; --ink: #16202B; --muted: #5E6A79;
+    --line: #D9DFE7; --track: #E6EAF0; --focus: #2F7FC1;
+    --p1: #2F7FC1; --p2: #D9650F; --good: #3E9B64; --gold: #E3A008; --bad: #D64545;
+    --scrim: rgba(238,241,245,.9);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #10161D; --panel: #18212B; --ink: #E8EDF3; --muted: #9AA7B6;
+      --line: #2A3542; --track: #26313D; --focus: #6FB1E8;
+      --p1: #6FB1E8; --p2: #F59A53; --scrim: rgba(16,22,29,.9);
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--ink); line-height: 1.45;
+    font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
+  }
+  .emoji { font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 28px; }
+  h1 { font-size: 1.25rem; font-weight: 750; margin: 0; letter-spacing: -0.01em; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: .88rem; color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .status.live .dot { background: var(--good); }
+  .status.error .dot { background: var(--bad); }
+  main { max-width: 1100px; margin: 0 auto; padding: 0 28px 32px; }
+  @media (max-width: 700px) { main { padding: 0 14px 24px; } header { padding: 12px 14px; } }
+
+  /* ---- stage ---- */
+  .stage { position: relative; aspect-ratio: 16 / 9; background: #0c1116; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); }
+  .stage > img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .chip {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 14px; white-space: nowrap;
+    background: rgba(12,17,22,.74); color: #fff; border-radius: 999px; padding: 4px 24px 4px 14px;
+  }
+  .chip .emoji { font-size: clamp(44px, 9vw, 96px); line-height: 1.1; }
+  .chip .name { font-weight: 700; font-size: clamp(14px, 2.2vw, 24px); }
+  .chip.pop { animation: pop .35s ease-out; }
+  @keyframes pop { from { transform: translateX(-50%) scale(.7); } to { transform: translateX(-50%) scale(1); } }
+  .big {
+    position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+    color: #fff; font-weight: 800; font-size: clamp(64px, 16vw, 190px); letter-spacing: -0.03em;
+    text-shadow: 0 2px 28px rgba(0,0,0,.65);
+  }
+  .banner {
+    position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 92%;
+    background: rgba(12,17,22,.78); color: #fff; padding: 8px 20px; border-radius: 999px;
+    font-weight: 650; font-size: clamp(13px, 1.9vw, 19px); text-align: center;
+  }
+  .timer { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: var(--gold); }
+  .screen {
+    position: absolute; inset: 0; background: var(--scrim); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; padding: 18px; text-align: center; overflow: auto;
+  }
+  .screen h2 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.6rem); letter-spacing: -0.02em; }
+  .screen p { margin: 0; color: var(--muted); max-width: 46ch; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; align-items: center; }
+
+  button {
+    font: inherit; font-weight: 650; font-size: .95rem; color: var(--ink); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; padding: 9px 18px; cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  button[aria-pressed="true"] { border-color: var(--focus); box-shadow: inset 0 0 0 1px var(--focus); }
+  button.primary { background: var(--focus); border-color: var(--focus); color: #fff; padding: 12px 26px; font-size: 1.05rem; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: min(560px, 100%); }
+  .mode { text-align: left; padding: 16px 18px; display: grid; gap: 4px; }
+  .mode b { font-size: 1.15rem; }
+  .mode span { color: var(--muted); font-weight: 500; font-size: .88rem; }
+  .seg { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: .9rem; }
+  .seg button { padding: 5px 14px; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+
+  /* ---- player cards ---- */
+  .players { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+  .card {
+    --c: var(--p1); background: var(--panel); border: 1px solid var(--line); border-top: 5px solid var(--c);
+    border-radius: 14px; padding: 14px 16px; display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; align-items: center;
+  }
+  .card.p2 { --c: var(--p2); }
+  .card.win { box-shadow: 0 0 0 3px var(--gold); }
+  .card .who { font-weight: 750; color: var(--c); }
+  .card .who small { color: var(--muted); font-weight: 500; }
+  .card .pts { font-size: 2rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .card .pts small { font-size: .75rem; font-weight: 600; color: var(--muted); margin-left: 4px; }
+  .meter { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 52px; gap: 10px; align-items: center; }
+  .track { height: 12px; background: var(--track); border-radius: 6px; overflow: hidden; }
+  .fill { height: 100%; width: 0; background: var(--c); border-radius: 6px; transition: width .12s linear; }
+  .meter .num { text-align: right; font-weight: 750; font-variant-numeric: tabular-nums; }
+  .best { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; min-height: 22px; color: var(--muted); font-size: .9rem; }
+  .best img { height: 84px; border-radius: 8px; border: 2px solid var(--c); display: block; }
+
+  /* ---- final recap ---- */
+  .recap { width: min(520px, 100%); text-align: left; display: grid; gap: 4px; font-size: .95rem; }
+  .recap div { display: grid; grid-template-columns: 34px 1fr auto auto; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; }
+  .recap .emoji { font-size: 1.4rem; }
+  .recap .tag { font-weight: 700; }
+  .recap .t1 { color: var(--p1); } .recap .t2 { color: var(--p2); }
+  .note { margin-top: 18px; font-size: .8rem; color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  @media (max-width: 560px) { .modes { grid-template-columns: 1fr; } .players { gap: 10px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Emoji Face-Off</h1>
+  <div class="status" id="status" role="status"><span class="dot"></span><span id="statusText">Connecting</span></div>
+</header>
+
+<main>
+  <div class="stage">
+    <img id="video" src="/video" alt="Live camera view">
+    <div class="chip" id="chip" hidden><span class="emoji" id="emoji"></span><span class="name" id="emojiName"></span></div>
+    <div class="big" id="big" hidden></div>
+    <div class="banner" id="banner" hidden></div>
+    <div class="timer" id="timer"></div>
+
+    <div class="screen" id="menuScreen" hidden>
+      <h2>Copy the emoji. Win the round.</h2>
+      <p>Two players stand side by side. Player 1 is on the left, Player 2 on the right.</p>
+      <div class="modes">
+        <button class="mode" id="goPractice" type="button"><b>Practice</b><span>Try faces with no pressure. Works with one or two players.</span></button>
+        <button class="mode" id="goTourney" type="button"><b>Tournament</b><span>Head to head. Best face takes each round.</span></button>
+      </div>
+      <div class="seg" role="group" aria-label="Rounds">Rounds
+        <button type="button" data-r="3" aria-pressed="false">3</button>
+        <button type="button" data-r="5" aria-pressed="true">5</button>
+        <button type="button" data-r="7" aria-pressed="false">7</button>
+      </div>
+    </div>
+
+    <div class="screen" id="finalScreen" hidden>
+      <h2 id="finalTitle"></h2>
+      <p id="finalSub"></p>
+      <div class="recap" id="recap"></div>
+      <div class="row">
+        <button class="primary" id="againBtn" type="button">Play again</button>
+        <button id="menuBtn2" type="button">Back to menu</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="nextBtn" type="button" hidden>Next emoji</button>
+    <button id="quitBtn" type="button" hidden>Quit to menu</button>
+    <button id="mirror" type="button" aria-pressed="true">Mirror view</button>
+    <button id="snap" type="button">Save snapshot</button>
+  </div>
+
+  <div class="players" id="players">
+    <div class="card p1" id="c0">
+      <div class="who">Player 1 <small>(left)</small></div>
+      <div class="pts" id="pts0">0<small>pts</small></div>
+      <div class="meter"><div class="track"><div class="fill" id="f0"></div></div><div class="num" id="n0">-</div></div>
+      <div class="best" id="b0"></div>
+    </div>
+    <div class="card p2" id="c1">
+      <div class="who">Player 2 <small>(right)</small></div>
+      <div class="pts" id="pts1">0<small>pts</small></div>
+      <div class="meter"><div class="track"><div class="fill" id="f1"></div></div><div class="num" id="n1">-</div></div>
+      <div class="best" id="b1"></div>
+    </div>
+  </div>
+  <p class="note">Scores come from facial movement and are for fun. Even, front-facing light works best.</p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let rounds = 5, lastEmoji = null, shotKey = ["", ""];
+const post = (p, body) => fetch(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+
+document.querySelectorAll(".seg button").forEach(b => b.onclick = () => {
+  rounds = +b.dataset.r;
+  document.querySelectorAll(".seg button").forEach(x => x.setAttribute("aria-pressed", x === b));
+});
+$("goPractice").onclick = () => post("/api/game/start", { mode: "practice" });
+$("goTourney").onclick = () => post("/api/game/start", { mode: "tournament", rounds });
+$("againBtn").onclick = () => post("/api/game/again");
+$("menuBtn2").onclick = $("quitBtn").onclick = () => post("/api/game/menu");
+$("nextBtn").onclick = () => post("/api/game/next");
+$("snap").onclick = () => { window.location.href = "/api/snapshot"; };
+$("mirror").onclick = async () => {
+  const r = await post("/api/mirror");
+  $("mirror").setAttribute("aria-pressed", (await r.json()).mirror);
+};
+fetch("/api/mirror").then(r => r.json()).then(j => $("mirror").setAttribute("aria-pressed", j.mirror));
+
+function setBest(i, g) {
+  const p = g.players[i], el = $("b" + i);
+  let html = "";
+  if (g.show_shots) {
+    const idx = g.phase === "result" ? g.last.index : -1;
+    if (idx >= 0) html += `<img alt="Player ${i + 1}'s best moment" src="/api/game/shot/${idx}/${i}" onerror="this.remove()">`;
+  }
+  if (p.best > 0) html += `<span>Best ${p.best}</span>`;
+  const key = html;
+  if (shotKey[i] !== key) { el.innerHTML = html; shotKey[i] = key; }
+}
+
+function render(g) {
+  const st = $("status");
+  if (g.error) { st.className = "status error"; $("statusText").textContent = "Camera problem: " + g.error; }
+  else { st.className = "status live"; $("statusText").textContent = `Video ${Math.round(g.video_fps)} fps, detection ${Math.round(g.detect_fps)} per second`; }
+
+  const ph = g.phase, inGame = ph !== "menu";
+  $("menuScreen").hidden = ph !== "menu";
+  $("finalScreen").hidden = ph !== "final";
+  $("quitBtn").hidden = !inGame || ph === "final";
+  $("nextBtn").hidden = ph !== "practice";
+
+  // emoji chip
+  const showChip = ["ready", "go", "result", "practice"].includes(ph) && g.emoji;
+  $("chip").hidden = !showChip;
+  if (showChip) {
+    if (lastEmoji !== g.emoji.emoji) {
+      lastEmoji = g.emoji.emoji;
+      $("emoji").textContent = g.emoji.emoji;
+      $("chip").classList.remove("pop"); void $("chip").offsetWidth; $("chip").classList.add("pop");
+    }
+    const label = g.mode === "tournament" ? (g.sudden_death ? "Sudden death: " : `Round ${g.round} of ${g.rounds_total}: `) : "";
+    $("emojiName").textContent = label + g.emoji.name;
+  }
+
+  // big centre text
+  let big = "";
+  if (ph === "ready") big = g.players_present < 2 ? "..." : String(Math.ceil(g.remaining));
+  else if (ph === "go") big = "GO!";
+  else if (ph === "practice" && g.nailed) big = "Nailed it!";
+  $("big").hidden = !big; $("big").textContent = big;
+
+  // banner + timer
+  const msg = (ph === "final" || ph === "menu") ? "" : g.message;
+  $("banner").hidden = !msg; $("banner").textContent = msg;
+  const timed = ph === "ready" || ph === "go";
+  $("timer").style.width = timed && g.total ? ((1 - g.remaining / g.total) * 100) + "%" : "0";
+  $("timer").style.background = ph === "go" ? "var(--good)" : "var(--gold)";
+
+  // player cards
+  const tour = g.mode === "tournament";
+  for (let i = 0; i < 2; i++) {
+    const p = g.players[i];
+    $("pts" + i).hidden = !tour;
+    $("pts" + i).firstChild.nodeValue = p.points;
+    const live = p.live;
+    $("f" + i).style.width = (live === null ? 0 : live) + "%";
+    $("n" + i).textContent = live === null ? "-" : live;
+    setBest(i, g);
+    const winner = (ph === "result" && g.last && g.last.winner === i) || (ph === "final" && g.final_winner === i);
+    $("c" + i).classList.toggle("win", winner);
+  }
+
+  // final screen
+  if (ph === "final") {
+    const w = g.final_winner;
+    $("finalTitle").innerHTML = `<span class="emoji">\u{1F3C6}</span> Player ${w + 1} wins!`;
+    $("finalSub").textContent = `Final score ${g.players[0].points} to ${g.players[1].points}` + (g.history.length > g.rounds_total ? " after sudden death." : ".");
+    $("recap").innerHTML = g.history.map((h, i) => {
+      const t = h.winner < 0 ? "Tie" : "P" + (h.winner + 1);
+      const cls = h.winner < 0 ? "" : "t" + (h.winner + 1);
+      return `<div><span class="emoji">${h.emoji}</span><span>${h.name}</span><span>${h.scores[0]} vs ${h.scores[1]}</span><span class="tag ${cls}">${t}</span></div>`;
+    }).join("");
+  }
+}
+
+async function poll() {
+  try { render(await (await fetch("/api/game", { cache: "no-store" })).json()); }
+  catch (e) { $("status").className = "status error"; $("statusText").textContent = "Connection lost, retrying"; }
+  setTimeout(poll, 100);
+}
+poll();
+</script>
+</body>
+</html>
