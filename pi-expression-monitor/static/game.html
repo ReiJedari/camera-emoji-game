@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#171725">
+<title>Emoji Face-Off</title>
+<style>
+:root{color-scheme:dark;--bg:#171725;--panel:#222236;--panel2:#2b2b43;--ink:#f8f7ff;--muted:#aaa9c4;--pink:#ff6f9f;--yellow:#ffd166;--blue:#8ab4ff;--green:#78dfb1;--line:#41415e}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#29243e 0,#171725 58%);color:var(--ink);font-family:Inter,ui-rounded,"Segoe UI",system-ui,sans-serif;min-height:100vh}
+button,select{font:inherit}button{border:0;border-radius:14px;padding:12px 18px;font-weight:750;cursor:pointer;transition:transform .15s,filter .15s}button:hover{filter:brightness(1.08);transform:translateY(-1px)}button:focus-visible,select:focus-visible{outline:3px solid var(--yellow);outline-offset:3px}button:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.primary{background:var(--pink);color:#271523}.secondary{background:var(--panel2);color:var(--ink);border:1px solid var(--line)}.small{padding:9px 13px;font-size:.9rem}
+header{max-width:1250px;margin:auto;padding:24px 26px 12px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{display:flex;align-items:center;gap:12px}.brand-mark{font-size:2.2rem}.brand h1{font-size:clamp(1.35rem,3vw,2rem);margin:0;letter-spacing:-.04em}.brand p{margin:2px 0 0;color:var(--muted);font-size:.9rem}
+.status{font-size:.82rem;color:var(--muted);display:flex;align-items:center;gap:8px}.dot{width:9px;height:9px;border-radius:50%;background:var(--yellow)}.status.live .dot{background:var(--green)}.status.error .dot{background:#ff7777}
+main{max-width:1250px;margin:auto;padding:12px 26px 38px}.layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(290px,.85fr);gap:20px;align-items:start}
+.panel{background:rgba(34,34,54,.92);border:1px solid var(--line);border-radius:22px;padding:18px;box-shadow:0 14px 40px #08081244}
+.video-wrap{position:relative;background:#090910;border-radius:16px;overflow:hidden;aspect-ratio:16/9;border:1px solid #44445d}
+#video{width:100%;height:100%;object-fit:contain;display:block}
+.video-tag{position:absolute;top:12px;left:12px;background:#10101dcc;padding:7px 11px;border-radius:999px;font-size:.78rem;color:#e4e1f8}
+.target{display:flex;align-items:center;justify-content:center;gap:18px;margin:16px 0 4px;padding:15px;background:linear-gradient(110deg,#3a2949,#2c2d4a);border:1px solid #514465;border-radius:18px;min-height:126px}
+.target-emoji{font-size:clamp(3.6rem,9vw,6rem);line-height:1}.target-copy h2{font-size:1.2rem;margin:0 0 4px}.target-copy p{margin:0;color:var(--muted);font-size:.9rem}
+.phase-line{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:14px 2px 0}.phase-line strong{font-size:1rem}.phase-line span{color:var(--muted);font-size:.88rem}
+.progress{height:8px;background:#39394f;border-radius:20px;overflow:hidden;margin-top:9px}.progress>div{height:100%;width:0;background:var(--yellow);transition:width .15s linear}
+.side{display:grid;gap:14px}.side h2{font-size:1rem;margin:0 0 12px}.players{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.player{background:var(--panel2);border:1px solid var(--line);border-radius:16px;padding:14px;min-width:0}.player-head{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--muted);font-size:.82rem}.player-score{font-size:2.2rem;font-weight:850;line-height:1.15;margin:8px 0 4px;font-variant-numeric:tabular-nums}.player-live{color:var(--green);font-size:.9rem}.player.absent{opacity:.58}.player:nth-child(1) .player-score{color:var(--pink)}.player:nth-child(2) .player-score{color:var(--blue)}
+.message{font-size:.95rem;line-height:1.45;color:var(--ink);margin:0}.muted{color:var(--muted);font-size:.85rem;line-height:1.5}.history{display:grid;gap:8px;max-height:220px;overflow:auto}.history-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:11px;background:var(--panel2);font-size:.86rem}.history-row .em{font-size:1.4rem}.history-row .desc{flex:1}.history-row b{font-variant-numeric:tabular-nums}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.shot{background:#171725;border-radius:12px;overflow:hidden;text-align:center;color:var(--muted);font-size:.8rem}.shot img{width:100%;height:115px;object-fit:cover;display:block}.shot span{display:block;padding:7px}
+.menu{display:grid;gap:12px}.menu h2{font-size:1.2rem;margin:0}.mode-choice{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mode-card{background:var(--panel2);color:var(--ink);border:1px solid var(--line);text-align:left;padding:15px;border-radius:16px}.mode-card.selected{border:2px solid var(--pink);padding:14px}.mode-card .symbol{font-size:1.7rem}.mode-card b{display:block;margin:5px 0}.mode-card small{color:var(--muted);line-height:1.4}.settings{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:.9rem}.settings select{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px}
+.menu-actions{display:flex;gap:9px;flex-wrap:wrap}.hidden{display:none!important}.winner{font-size:1.25rem;font-weight:850;color:var(--yellow);margin:8px 0}
+footer{max-width:1250px;margin:0 auto;padding:0 26px 28px;color:var(--muted);font-size:.78rem;line-height:1.5}
+@media(max-width:850px){.layout{grid-template-columns:1fr}.side{grid-template-columns:1fr 1fr}.side .wide{grid-column:1/-1}}
+@media(max-width:560px){header{padding:18px 15px 8px;align-items:flex-start;flex-direction:column}main{padding:10px 14px 28px}.side{grid-template-columns:1fr}.players{grid-template-columns:1fr 1fr}.panel{padding:13px}.target{gap:12px}.target-copy h2{font-size:1rem}.phase-line{align-items:flex-start;flex-direction:column}.mode-choice{grid-template-columns:1fr 1fr}footer{padding:0 15px 24px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><div class="brand-mark">🎭</div><div><h1>Emoji Face-Off</h1><p>Make the face. Match the emoji. Win the round.</p></div></div>
+  <div class="status" id="cameraStatus" role="status"><i class="dot"></i><span id="cameraText">Connecting to camera…</span></div>
+</header>
+<main>
+  <div class="layout">
+    <section class="panel">
+      <div class="video-wrap"><img id="video" src="/video" alt="Live camera feed showing detected players"><div class="video-tag" id="videoTag">LIVE CAMERA</div></div>
+      <div class="target">
+        <div class="target-emoji" id="targetEmoji">🎯</div>
+        <div class="target-copy"><h2 id="targetName">Your emoji appears here</h2><p id="targetHint">Choose a mode to start playing.</p></div>
+      </div>
+      <div class="phase-line"><strong id="phaseMessage">Ready when you are!</strong><span id="roundLabel">No game in progress</span></div>
+      <div class="progress"><div id="timeBar"></div></div>
+      <div id="shots" class="shots hidden">
+        <div class="shot"><img id="shot1" alt="Player 1 best moment"><span>Player 1</span></div>
+        <div class="shot"><img id="shot2" alt="Player 2 best moment"><span>Player 2</span></div>
+      </div>
+    </section>
+    <aside class="side">
+      <section class="panel">
+        <h2>🏆 Scoreboard</h2>
+        <div class="players">
+          <div class="player" id="player1"><div class="player-head"><b>PLAYER 1</b><span id="presence1">Waiting</span></div><div class="player-score" id="points1">0</div><div class="player-live" id="live1">—</div></div>
+          <div class="player" id="player2"><div class="player-head"><b>PLAYER 2</b><span id="presence2">Waiting</span></div><div class="player-score" id="points2">0</div><div class="player-live" id="live2">—</div></div>
+        </div>
+        <p class="muted" id="scoreNote">Tournament points are awarded to the player with the closer match each round.</p>
+      </section>
+      <section class="panel">
+        <h2>📣 Game update</h2>
+        <p class="message" id="gameMessage">Pick Practice or Tournament to begin.</p>
+        <p class="muted" id="detailMessage">The camera detects facial movements and compares them with the target emoji.</p>
+        <div id="winnerText" class="winner hidden"></div>
+      </section>
+      <section class="panel wide">
+        <div class="menu" id="menu">
+          <h2>Choose your game</h2>
+          <div class="mode-choice">
+            <button class="mode-card selected" id="practiceChoice" type="button"><span class="symbol">🧩</span><b>Practice</b><small>Play solo, try different expressions, and beat your best score.</small></button>
+            <button class="mode-card" id="tournamentChoice" type="button"><span class="symbol">⚔️</span><b>Tournament</b><small>Two players go head-to-head. The best match wins each round.</small></button>
+          </div>
+          <div class="settings" id="roundSettings"><label for="rounds">Tournament rounds</label><select id="rounds"><option value="3">3 rounds</option><option value="5" selected>5 rounds</option><option value="7">7 rounds</option></select></div>
+          <div class="menu-actions"><button class="primary" id="startButton" type="button">Start practice</button></div>
+          <p class="muted">For tournament mode, Player 1 stands on the left and Player 2 on the right. Keep both faces visible.</p>
+        </div>
+        <div id="gameControls" class="hidden">
+          <div class="menu-actions">
+            <button class="secondary small" id="nextButton" type="button">Next emoji</button>
+            <button class="secondary small" id="againButton" type="button">Restart</button>
+            <button class="secondary small" id="menuButton" type="button">Main menu</button>
+          </div>
+        </div>
+      </section>
+      <section class="panel wide" id="historyPanel">
+        <h2>📋 Round history</h2><div id="history" class="history"><p class="muted">Completed rounds will show up here.</p></div>
+      </section>
+    </aside>
+  </div>
+</main>
+<footer>Facial-expression matching is an estimate based on visible facial movements, not a measurement of how someone feels. Camera video is processed by the game on the device running the server.</footer>
+<script>
+const $ = id => document.getElementById(id);
+let selectedMode = "practice";
+let lastShotRound = -1;
+const post = async (url, body={}) => {
+  const r = await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  if(!r.ok) throw new Error("Request failed ("+r.status+")");
+  return r.json();
+};
+function chooseMode(mode){
+  selectedMode=mode;
+  $("practiceChoice").classList.toggle("selected",mode==="practice");
+  $("tournamentChoice").classList.toggle("selected",mode==="tournament");
+  $("roundSettings").classList.toggle("hidden",mode!=="tournament");
+  $("startButton").textContent=mode==="practice"?"Start practice":"Start tournament";
+}
+$("practiceChoice").addEventListener("click",()=>chooseMode("practice"));
+$("tournamentChoice").addEventListener("click",()=>chooseMode("tournament"));
+$("startButton").addEventListener("click",async()=>{
+  try{await post("/api/game/start",{mode:selectedMode,rounds:Number($("rounds").value)});$("menu").classList.add("hidden");$("gameControls").classList.remove("hidden");}
+  catch(e){$("gameMessage").textContent="Could not start the game: "+e.message;}
+});
+$("nextButton").addEventListener("click",async()=>{try{await post("/api/game/next");}catch(e){$("gameMessage").textContent=e.message;}});
+$("againButton").addEventListener("click",async()=>{try{await post("/api/game/again");lastShotRound=-1;}catch(e){$("gameMessage").textContent=e.message;}});
+$("menuButton").addEventListener("click",async()=>{try{await post("/api/game/menu");$("menu").classList.remove("hidden");$("gameControls").classList.add("hidden");chooseMode("practice");lastShotRound=-1;}catch(e){$("gameMessage").textContent=e.message;}});
+function setCamera(s){
+  const status=$("cameraStatus");
+  if(s.error){status.className="status error";$("cameraText").textContent="Camera issue: "+s.error;}
+  else{status.className="status live";$("cameraText").textContent="Camera live · "+Math.round(s.video_fps||0)+" FPS · AI "+Math.round(s.detect_fps||0)+"/s";}
+}
+function renderPlayers(s){
+  (s.players||[]).forEach((p,i)=>{
+    const n=i+1;
+    $("points"+n).textContent=p.points??0;
+    $("presence"+n).textContent=p.present?"In frame":"Not detected";
+    $("player"+n).classList.toggle("absent",!p.present);
+    $("live"+n).textContent=p.live===null?"No live score":("Current "+p.live+"% · Best "+p.best+"%");
+  });
+  $("scoreNote").textContent=s.mode==="practice"?"Practice mode · Try to reach 85% to nail the emoji.":"One tournament point goes to the higher score each round.";
+}
+function renderHistory(s){
+  const rows=s.history||[];
+  if(!rows.length){$("history").innerHTML='<p class="muted">Completed rounds will show up here.</p>';return;}
+  $("history").innerHTML=rows.map((h,i)=>{
+    const result=h.winner===-1?"Tie":("Player "+(h.winner+1)+" wins");
+    return '<div class="history-row"><span class="em">'+h.emoji+'</span><span class="desc">Round '+(i+1)+' · '+result+'</span><b>'+h.scores[0]+'–'+h.scores[1]+'</b></div>';
+  }).join("");
+}
+function renderShots(s){
+  const shouldShow=s.show_shots && s.history && s.history.length;
+  $("shots").classList.toggle("hidden",!shouldShow);
+  if(!shouldShow)return;
+  const index=s.history.length-1;
+  if(index===lastShotRound)return;
+  lastShotRound=index;
+  [1,2].forEach((p,i)=>{
+    const img=$("shot"+p);
+    img.style.display="block";
+    img.src="/api/game/shot/"+index+"/"+i+"?v="+Date.now();
+    img.onerror=()=>{img.style.display="none";};
+  });
+}
+function renderGame(s){
+  renderPlayers(s);renderHistory(s);renderShots(s);
+  $("gameMessage").textContent=s.message||"";
+  $("winnerText").classList.add("hidden");
+  $("detailMessage").textContent="";
+  const emoji=s.emoji;
+  $("targetEmoji").textContent=emoji?emoji.emoji:"🎯";
+  $("targetName").textContent=emoji?emoji.name:"Your emoji appears here";
+  $("roundLabel").textContent=s.mode==="practice"?"PRACTICE MODE":(s.round?"ROUND "+s.round+" OF "+s.rounds_total:"TOURNAMENT");
+  $("videoTag").textContent=s.mode==="tournament"?"PLAYER 1  ←  CAMERA  →  PLAYER 2":"LIVE CAMERA";
+  if(s.phase==="menu"){
+    $("targetHint").textContent="Choose a mode to start playing.";
+    $("phaseMessage").textContent="Ready when you are!";
+    $("timeBar").style.width="0%";
+  }else if(s.phase==="lobby"){
+    $("targetHint").textContent="Two players are needed to begin.";
+    $("phaseMessage").textContent=s.message;
+    $("timeBar").style.width="0%";
+  }else if(s.phase==="ready"){
+    $("targetHint").textContent="Get into position. The round starts when both faces are visible.";
+    $("phaseMessage").textContent="Get ready! "+Math.ceil(s.remaining);
+    $("timeBar").style.width=(100*(1-s.remaining/(s.total||1)))+"%";
+  }else if(s.phase==="go"){
+    $("targetHint").textContent="Copy the emoji! Your best score during this round counts.";
+    $("phaseMessage").textContent="MAKE THAT FACE! "+Math.ceil(s.remaining);
+    $("timeBar").style.width=(100*(1-s.remaining/(s.total||1)))+"%";
+  }else if(s.phase==="result"){
+    $("targetHint").textContent="Round complete. Check the scores below.";
+    $("phaseMessage").textContent=s.message;
+    $("timeBar").style.width="100%";
+    const last=s.last;
+    $("detailMessage").textContent=last?"Round score: Player 1 "+last.scores[0]+"% · Player 2 "+last.scores[1]+"%":"";
+  }else if(s.phase==="final"){
+    $("targetHint").textContent="Tournament complete!";
+    $("phaseMessage").textContent="Final scoreboard";
+    $("timeBar").style.width="100%";
+    $("winnerText").textContent=s.final_winner===null?"Tournament finished":"🏆 Player "+(s.final_winner+1)+" wins the tournament!";
+    $("winnerText").classList.remove("hidden");
+    $("detailMessage").textContent="Final points: Player 1 "+s.players[0].points+" · Player 2 "+s.players[1].points;
+  }else if(s.phase==="practice"){
+    $("targetHint").textContent="Copy the emoji and try to reach 85%.";
+    $("phaseMessage").textContent=s.nailed?"Nailed it! Next emoji coming up…":"Match the expression!";
+    $("timeBar").style.width="0%";
+    const p=s.players.find(x=>x.live!==null);
+    $("detailMessage").textContent=p?"Your current match is "+p.live+"% · Best "+p.best+"%":"Move into the camera frame to begin.";
+  }
+  if(s.sudden_death)$("roundLabel").textContent="SUDDEN DEATH · ROUND "+s.round;
+}
+async function poll(){
+  try{
+    const [state,game]=await Promise.all([
+      fetch("/api/state",{cache:"no-store"}).then(r=>r.json()),
+      fetch("/api/game",{cache:"no-store"}).then(r=>r.json())
+    ]);
+    setCamera(state);renderGame(game);
+  }catch(e){
+    $("cameraStatus").className="status error";$("cameraText").textContent="Waiting for the game server…";
+  }
+  window.setTimeout(poll,250);
+}
+poll();
+</script>
+</body>
+</html>
